@@ -1,0 +1,30 @@
+# macOS
+.DS_Store
+
+# Node
+node_modules/
+dist/
+
+# Local AI/tooling config
+.claude/
+.gemini/
+
+# Env files
+.env
+.env.*
+!.env.example
+src-tauri/.env
+
+# Rust / Tauri build outputs
+src-tauri/target/
+src-tauri/gen/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local assistant notes
+CLAUDE.md

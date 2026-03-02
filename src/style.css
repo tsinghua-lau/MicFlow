@@ -1,0 +1,111 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 全局样式 */
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 400;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  overflow: hidden;
+  transition: background-color 0.3s ease;
+}
+
+#app {
+  /* min-height: 100vh; */
+  overflow: hidden;
+  transition: background-color 0.3s ease;
+}
+
+/* 深色主题（默认） */
+html.dark,
+html.dark body,
+html.dark #app {
+  background-color: #000000;
+  color: #ffffff;
+}
+
+/* 浅色主题 */
+html.light,
+html.light body,
+html.light #app {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+/* 禁止文本选择（浮动窗口） */
+.no-select {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 毛玻璃效果 */
+.glass {
+  background: rgba(190, 190, 190, 0.75);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.glass-dark {
+  background: rgba(30, 30, 30, 0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* 录音指示器动画 */
+@keyframes recording-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.8;
+  }
+}
+
+.recording-indicator {
+  animation: recording-pulse 1.5s ease-in-out infinite;
+}
+
+/* 文字渐显动画 */
+@keyframes text-appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.text-appear {
+  animation: text-appear 0.2s ease-out forwards;
+}
+
+/* 隐藏滚动条但保持滚动功能 */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}

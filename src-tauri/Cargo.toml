@@ -1,0 +1,88 @@
+[package]
+name = "micflow"
+version = "0.1.0"
+description = "macOS 全局 push-to-talk 语音输入工具"
+authors = ["you"]
+license = "MIT"
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5.3", features = [] }
+
+[dependencies]
+# Tauri 核心
+tauri = { version = "2.9.5", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-log = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+
+# 序列化
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# 异步运行时
+tokio = { version = "1", features = ["full"] }
+
+# 音频采集
+cpal = "0.15"
+
+# WebSocket
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+futures-util = "0.3"
+futures = "0.3"
+
+# 全局热键 - 使用 rdev 监听单独的修饰键（右 Option）
+rdev = { git = "https://github.com/fufesou/rdev" }
+
+# 数据压缩（火山引擎协议需要 gzip）
+flate2 = "1.0"
+
+# UUID 生成
+uuid = { version = "1", features = ["v4"] }
+
+# 日志
+log = "0.4"
+env_logger = "0.11"
+
+# 错误处理
+thiserror = "2"
+anyhow = "1"
+
+# 环境变量
+dotenvy = "0.15"
+
+# 获取用户目录
+dirs = "5"
+
+# 时间处理
+chrono = "0.4"
+
+# 字节处理
+bytes = "1"
+tauri-plugin-macos-input-monitor = "0.1.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# macOS 特定：获取鼠标位置等
+cocoa = "0.26"
+objc = "0.2"
+# CGEventTap 所需
+core-foundation = "0.10"
+
+[features]
+# 自定义特性
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+# 优化发布包体积
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = "z"

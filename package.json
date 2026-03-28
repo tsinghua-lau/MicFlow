@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:tauri": "tauri dev",
     "build": "vue-tsc --noEmit && vite build",
+    "build:dmg": "./build_enhanced.sh",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "./scripts/tauri-safe.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

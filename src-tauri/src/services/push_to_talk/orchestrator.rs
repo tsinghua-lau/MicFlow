@@ -6,13 +6,17 @@ use crate::services::asr::AsrService;
 use crate::services::audio::AudioRecorder;
 use crate::services::text_input::TextInserter;
 use crate::windows::floating;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as TokioMutex;
 
 /// 配置常量
 mod config {
+    /// 浮窗显示延迟（毫秒）
+    /// 过滤极短按压，避免疯狂点按时弹框频繁闪烁
+    pub const FLOATING_WINDOW_SHOW_DELAY_MS: u64 = 120;
+
     /// 隐藏窗口后等待焦点切换的延迟（毫秒）
     pub const FOCUS_SWITCH_DELAY_MS: u64 = 150;
 
@@ -35,6 +39,7 @@ pub struct PushToTalkOrchestrator {
     audio_recorder: Arc<StdMutex<AudioRecorder>>,
     asr_service: Arc<TokioMutex<AsrService>>,
     is_active: Arc<AtomicBool>,
+    session_token: Arc<AtomicU64>,
 }
 
 impl PushToTalkOrchestrator {
@@ -46,6 +51,7 @@ impl PushToTalkOrchestrator {
             audio_recorder: Arc::new(StdMutex::new(AudioRecorder::new())),
             asr_service: Arc::new(TokioMutex::new(asr_service)),
             is_active: Arc::new(AtomicBool::new(false)),
+            session_token: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -74,21 +80,49 @@ impl PushToTalkOrchestrator {
             return Ok(());
         }
 
-        log::info!("Push-to-Talk 开始");
+        let session_token = self.session_token.fetch_add(1, Ordering::SeqCst) + 1;
 
-        // 1. 显示浮动窗口
-        if let Err(e) = floating::show_floating_window(&self.app_handle) {
-            log::error!("显示浮动窗口失败: {}", e);
-        }
+        log::info!("Push-to-Talk 开始 (session={})", session_token);
+
+        // 1. 延迟显示浮动窗口，过滤极短按压带来的闪烁
+        let app_handle_for_window = self.app_handle.clone();
+        let is_active_for_window = self.is_active.clone();
+        let session_token_ref = self.session_token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(tokio::time::Duration::from_millis(
+                config::FLOATING_WINDOW_SHOW_DELAY_MS,
+            ))
+            .await;
+
+            if !is_active_for_window.load(Ordering::SeqCst)
+                || session_token_ref.load(Ordering::SeqCst) != session_token
+            {
+                return;
+            }
+
+            if let Err(e) = floating::show_floating_window(&app_handle_for_window) {
+                log::error!("显示浮动窗口失败: {}", e);
+            }
+        });
 
         // 2. 启动 ASR 服务
         {
             let asr = self.asr_service.lock().await;
             if let Err(e) = asr.start().await {
                 self.is_active.store(false, Ordering::SeqCst);
+                self.session_token.fetch_add(1, Ordering::SeqCst);
                 let _ = floating::hide_floating_window(&self.app_handle);
                 return Err(e);
             }
+        }
+
+        if !self.is_session_current(session_token) {
+            log::warn!(
+                "Push-to-Talk 启动流程在 ASR 初始化后已过期，终止后续启动 (session={})",
+                session_token
+            );
+            self.cleanup_stale_session().await;
+            return Ok(());
         }
 
         // 3. 启动录音并创建音频转发任务
@@ -97,9 +131,19 @@ impl PushToTalkOrchestrator {
             recorder.start()?
         };
 
+        if !self.is_session_current(session_token) {
+            log::warn!(
+                "Push-to-Talk 启动流程在录音启动后已过期，回收本次会话 (session={})",
+                session_token
+            );
+            self.cleanup_stale_session().await;
+            return Ok(());
+        }
+
         // 4. 启动带缓冲的音频转发任务
         let asr_service = self.asr_service.clone();
         let is_active = self.is_active.clone();
+        let session_token_ref = self.session_token.clone();
         let app_handle_for_audio = self.app_handle.clone();
         tokio::spawn(async move {
             let mut rx = audio_rx;
@@ -108,7 +152,9 @@ impl PushToTalkOrchestrator {
 
             while let Some(pcm_data) = rx.recv().await {
                 // 检查是否还在活动状态
-                if !is_active.load(Ordering::SeqCst) {
+                if !is_active.load(Ordering::SeqCst)
+                    || session_token_ref.load(Ordering::SeqCst) != session_token
+                {
                     // 发送剩余缓冲数据
                     if !buffer.is_empty() {
                         let asr = asr_service.lock().await;
@@ -139,7 +185,7 @@ impl PushToTalkOrchestrator {
             }
             // 发送最后一个音量为0的事件，表示停止
             let _ = app_handle_for_audio.emit("audio:level", 0.0f32);
-            log::debug!("音频转发任务结束");
+            log::debug!("音频转发任务结束 (session={})", session_token);
         });
 
         Ok(())
@@ -153,7 +199,8 @@ impl PushToTalkOrchestrator {
             return Ok(());
         }
 
-        log::info!("Push-to-Talk 停止");
+        let session_token = self.session_token.fetch_add(1, Ordering::SeqCst) + 1;
+        log::info!("Push-to-Talk 停止 (invalidate_session={})", session_token);
 
         // 1. 停止录音
         {
@@ -161,31 +208,32 @@ impl PushToTalkOrchestrator {
             recorder.stop();
         }
 
-        // 2. 停止 ASR 并获取结果
+        // 2. 立即隐藏浮窗，避免等待最终结果时界面长时间卡住
+        let _ = floating::hide_floating_window(&self.app_handle);
+        floating::restore_main_window_if_needed(&self.app_handle);
+
+        // 3. 停止 ASR 并获取结果
         let result = {
             let asr = self.asr_service.lock().await;
             asr.stop().await?
         };
 
-        // 3. 隐藏窗口 + 插入文本
+        // 4. 如有结果则插入文本
         if config::AUTO_INSERT_TEXT {
             if let Some(result) = result {
                 if !result.text.is_empty() {
                     let text = result.text.clone();
                     let app_handle = self.app_handle.clone();
 
-                    // 先隐藏窗口 → 等待焦点回到原应用 → 插入文本
+                    // 浮窗已隐藏，这里只需等待焦点稳定后插入文本
                     tokio::task::spawn_blocking(move || {
-                        // a. 隐藏浮动窗口
-                        let _ = floating::hide_floating_window(&app_handle);
-
-                        // b. 等待焦点切换回原应用
+                        // a. 等待焦点切换回原应用
                         std::thread::sleep(std::time::Duration::from_millis(config::FOCUS_SWITCH_DELAY_MS));
 
-                        // c. 恢复主窗口（焦点已在其他应用，主窗口会在后面）
+                        // b. 恢复主窗口（焦点已在其他应用，主窗口会在后面）
                         floating::restore_main_window_if_needed(&app_handle);
 
-                        // d. 插入文本
+                        // c. 插入文本
                         match TextInserter::new() {
                             Ok(mut inserter) => {
                                 if let Err(e) = inserter.insert_text(&text) {
@@ -200,17 +248,8 @@ impl PushToTalkOrchestrator {
                             }
                         }
                     });
-                } else {
-                    let _ = floating::hide_floating_window(&self.app_handle);
-                    floating::restore_main_window_if_needed(&self.app_handle);
                 }
-            } else {
-                let _ = floating::hide_floating_window(&self.app_handle);
-                floating::restore_main_window_if_needed(&self.app_handle);
             }
-        } else {
-            let _ = floating::hide_floating_window(&self.app_handle);
-            floating::restore_main_window_if_needed(&self.app_handle);
         }
 
         Ok(())
@@ -222,7 +261,8 @@ impl PushToTalkOrchestrator {
             return;
         }
 
-        log::info!("Push-to-Talk 取消");
+        let session_token = self.session_token.fetch_add(1, Ordering::SeqCst) + 1;
+        log::info!("Push-to-Talk 取消 (invalidate_session={})", session_token);
 
         // 停止录音
         if let Ok(mut recorder) = self.audio_recorder.lock() {
@@ -248,6 +288,27 @@ impl PushToTalkOrchestrator {
     /// 获取 AudioRecorder 引用（供命令使用）
     pub fn audio_recorder(&self) -> Arc<StdMutex<AudioRecorder>> {
         self.audio_recorder.clone()
+    }
+
+    fn is_session_current(&self, session_token: u64) -> bool {
+        self.is_active.load(Ordering::SeqCst)
+            && self.session_token.load(Ordering::SeqCst) == session_token
+    }
+
+    async fn cleanup_stale_session(&self) {
+        self.is_active.store(false, Ordering::SeqCst);
+
+        if let Ok(mut recorder) = self.audio_recorder.lock() {
+            recorder.stop();
+        }
+
+        {
+            let asr = self.asr_service.lock().await;
+            asr.cancel().await;
+        }
+
+        let _ = floating::hide_floating_window(&self.app_handle);
+        floating::restore_main_window_if_needed(&self.app_handle);
     }
 }
 

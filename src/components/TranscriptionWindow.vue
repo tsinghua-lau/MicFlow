@@ -29,6 +29,9 @@ const textAreaRef = ref<HTMLElement | null>(null)
 /** 取消监听函数 */
 let unlistenTheme: (() => void) | null = null
 
+/** 是否正在主动关闭浮窗 */
+const isDismissing = ref(false)
+
 onMounted(async () => {
   try {
     const settings = await getSettings()
@@ -63,6 +66,13 @@ const scrollToBottom = () => {
 // 监听文字变化，自动滚动到底部
 watch([interimText, finalText], scrollToBottom)
 
+// 当新一轮录音开始或后端状态回到 idle 时，恢复浮窗显示能力
+watch(status, (newStatus) => {
+  if (newStatus === 'idle' || newStatus === 'connecting' || newStatus === 'listening') {
+    isDismissing.value = false
+  }
+})
+
 /** 状态文案映射 */
 const statusLabel = computed(() => {
   switch (status.value) {
@@ -83,7 +93,7 @@ const statusLabel = computed(() => {
 
 /** 是否显示窗口内容 */
 const isVisible = computed(() => {
-  return status.value !== 'idle'
+  return status.value !== 'idle' && !isDismissing.value
 })
 
 /** 是否处于免提模式 */
@@ -93,18 +103,22 @@ const isHandsFree = computed(() => {
 
 /** 确认识别结果 */
 const handleConfirm = async () => {
+  isDismissing.value = true
   try {
     await confirmRecording()
   } catch (e) {
+    isDismissing.value = false
     console.error('确认录音失败:', e)
   }
 }
 
 /** 取消识别 */
 const handleCancel = async () => {
+  isDismissing.value = true
   try {
     await cancelRecording()
   } catch (e) {
+    isDismissing.value = false
     console.error('取消录音失败:', e)
   }
 }

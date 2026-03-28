@@ -8,13 +8,13 @@ use tokio::sync::Mutex;
 
 /// 托盘状态（用于控制托盘图标显示/隐藏）
 pub struct TrayState {
-    pub tray_id: Mutex<Option<tauri::tray::TrayIconId>>,
+    pub tray: Mutex<Option<tauri::tray::TrayIcon>>,
 }
 
 impl TrayState {
     pub fn new() -> Self {
         Self {
-            tray_id: Mutex::new(None),
+            tray: Mutex::new(None),
         }
     }
 }
@@ -127,28 +127,21 @@ pub async fn set_tray_visible(
 ) -> Result<(), String> {
     log::info!("命令: set_tray_visible, visible={}", visible);
 
-    let tray_id_guard = tray_state.tray_id.lock().await;
+    let mut tray_guard = tray_state.tray.lock().await;
 
-    if visible {
-        if let Some(ref id) = *tray_id_guard {
-            // 托盘已存在，直接设为可见
-            if let Some(tray) = app_handle.tray_by_id(id) {
-                tray.set_visible(true)
-                    .map_err(|e| format!("显示托盘图标失败: {}", e))?;
-            }
-        } else {
-            // 托盘不存在，创建新的
-            drop(tray_id_guard);
-            crate::create_tray_icon(&app_handle)
-                .map_err(|e| format!("创建托盘图标失败: {}", e))?;
-        }
-    } else if let Some(ref id) = *tray_id_guard {
-        // 隐藏托盘图标
-        if let Some(tray) = app_handle.tray_by_id(id) {
-            tray.set_visible(false)
-                .map_err(|e| format!("隐藏托盘图标失败: {}", e))?;
-        }
+    if let Some(ref tray) = *tray_guard {
+        // 图标已存在：直接切换可见性，不销毁也不重建，彻底杜绝重复图标
+        tray.set_visible(visible)
+            .map_err(|e| format!("切换托盘图标可见性失败: {}", e))?;
+        log::info!("托盘图标可见性已切换为: {}", visible);
+    } else if visible {
+        // 图标尚未创建（首次启用），创建后立即显示
+        let tray = crate::build_tray_icon(&app_handle)
+            .map_err(|e| format!("创建托盘图标失败: {}", e))?;
+        *tray_guard = Some(tray);
+        log::info!("托盘图标已创建并显示");
     }
+    // visible=false 且图标不存在：无需操作
 
     Ok(())
 }
@@ -158,33 +151,6 @@ pub async fn set_tray_visible(
 pub fn set_titlebar_color(app_handle: AppHandle, dark: bool) {
     log::info!("命令: set_titlebar_color, dark={}", dark);
     crate::windows::main_window::set_titlebar_color(&app_handle, dark);
-}
-
-/// 获取开机启动状态
-#[tauri::command]
-pub fn get_autostart(app_handle: AppHandle) -> Result<bool, String> {
-    use tauri_plugin_autostart::ManagerExt;
-    let manager = app_handle.autolaunch();
-    manager
-        .is_enabled()
-        .map_err(|e| format!("获取开机启动状态失败: {}", e))
-}
-
-/// 设置开机启动
-#[tauri::command]
-pub fn set_autostart(app_handle: AppHandle, enabled: bool) -> Result<(), String> {
-    use tauri_plugin_autostart::ManagerExt;
-    log::info!("命令: set_autostart, enabled={}", enabled);
-    let manager = app_handle.autolaunch();
-    if enabled {
-        manager
-            .enable()
-            .map_err(|e| format!("启用开机启动失败: {}", e))
-    } else {
-        manager
-            .disable()
-            .map_err(|e| format!("禁用开机启动失败: {}", e))
-    }
 }
 
 /// 确认录音（停止录音、获取结果、插入文本、关闭窗口）

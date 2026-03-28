@@ -97,16 +97,6 @@ export async function setTitlebarColor(dark: boolean): Promise<void> {
   return invoke('set_titlebar_color', { dark })
 }
 
-/** 获取开机启动状态 */
-export async function getAutostart(): Promise<boolean> {
-  return invoke('get_autostart')
-}
-
-/** 设置开机启动 */
-export async function setAutostart(enabled: boolean): Promise<void> {
-  return invoke('set_autostart', { enabled })
-}
-
 /** 测试 ASR 连通性 */
 export interface ConnectionTestResult {
   success: boolean

@@ -4,5 +4,8 @@
 <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>MicFlow 需要使用麦克风来进行语音识别</string>
+    <!-- 禁用 macOS 窗口状态自动恢复，防止重启后在页面加载完成前自动显示白屏 -->
+    <key>NSQuitAlwaysKeepsWindows</key>
+    <false/>
 </dict>
 </plist>

@@ -1,6 +1,30 @@
-// 主窗口管理 - 标题栏颜色设置
+// 主窗口管理 - 标题栏颜色设置与重建
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const MAIN_WINDOW_LABEL: &str = "main";
+
+/// 重建主窗口
+pub fn recreate_main_window(app_handle: &AppHandle) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = existing.destroy();
+    }
+
+    WebviewWindowBuilder::new(
+        app_handle,
+        MAIN_WINDOW_LABEL,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("")
+    .inner_size(620.0, 480.0)
+    .title_bar_style(tauri::TitleBarStyle::Overlay)
+    .resizable(false)
+    .fullscreen(false)
+    .center()
+    .visible(false)
+    .build()
+    .map_err(|e| format!("重建主窗口失败: {}", e))
+}
 
 /// 设置主窗口标题栏背景颜色
 /// dark: true 为深色主题（黑色），false 为浅色主题（白色）
@@ -10,7 +34,7 @@ pub fn set_titlebar_color(app_handle: &AppHandle, dark: bool) {
     use cocoa::base::{id, nil};
     use objc::{msg_send, sel, sel_impl};
 
-    if let Some(window) = app_handle.get_webview_window("main") {
+    if let Some(window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
         if let Ok(ns_window) = window.ns_window() {
             unsafe {
                 let ns_window = ns_window as id;

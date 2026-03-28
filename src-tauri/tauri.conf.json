@@ -16,6 +16,7 @@
         "title": "",
         "width": 620,
         "height": 480,
+        "visible": false,
         "titleBarStyle": "Overlay",
         "resizable": false,
         "fullscreen": false,

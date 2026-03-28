@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, Mutex};
 use super::volcengine::VolcengineClient;
 
 /// 等待最终结果的超时时间（毫秒）
-const FINAL_RESULT_TIMEOUT_MS: u64 = 10000;
+const FINAL_RESULT_TIMEOUT_MS: u64 = 3000;
 
 /// ASR 服务 - 负责管理整个语音识别流程
 pub struct AsrService {

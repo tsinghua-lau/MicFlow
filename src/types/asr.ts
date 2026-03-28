@@ -27,7 +27,12 @@ export interface PermissionStatus {
 export type PermissionType = 'microphone' | 'accessibility'
 
 /** 修饰键类型 */
-export type ModifierKey = 'meta' | 'alt' | 'control' | 'shift' | 'fn'
+export type ModifierKey =
+  | 'meta_left' | 'meta_right'
+  | 'alt_left' | 'alt_right'
+  | 'control_left' | 'control_right'
+  | 'shift_left' | 'shift_right'
+  | 'fn'
 
 /** 常规键类型 */
 export type RegularKey =
@@ -69,10 +74,14 @@ export interface AppSettings {
 
 /** 热键显示工具函数 */
 export const MODIFIER_SYMBOLS: Record<ModifierKey, string> = {
-  meta: '⌘',
-  alt: '⌥',
-  control: '⌃',
-  shift: '⇧',
+  meta_left: '⌘L',
+  meta_right: '⌘R',
+  alt_left: '⌥L',
+  alt_right: '⌥R',
+  control_left: '⌃L',
+  control_right: '⌃R',
+  shift_left: '⇧L',
+  shift_right: '⇧R',
   fn: 'fn',
 }
 
@@ -100,13 +109,12 @@ export const KEY_SYMBOLS: Record<RegularKey, string> = {
 /** 将热键配置转为显示字符串 */
 export function hotkeyToString(config: HotkeyConfig): string {
   const parts: string[] = []
+  const modifiers = [...config.modifiers].sort((a, b) => modifierSortKey(a) - modifierSortKey(b))
 
   // 按照 macOS 习惯的顺序: Fn, Control, Option, Shift, Command
-  if (config.modifiers.includes('fn')) parts.push(MODIFIER_SYMBOLS.fn)
-  if (config.modifiers.includes('control')) parts.push(MODIFIER_SYMBOLS.control)
-  if (config.modifiers.includes('alt')) parts.push(MODIFIER_SYMBOLS.alt)
-  if (config.modifiers.includes('shift')) parts.push(MODIFIER_SYMBOLS.shift)
-  if (config.modifiers.includes('meta')) parts.push(MODIFIER_SYMBOLS.meta)
+  for (const modifier of modifiers) {
+    parts.push(MODIFIER_SYMBOLS[modifier])
+  }
 
   if (config.key) {
     parts.push(KEY_SYMBOLS[config.key])
@@ -118,7 +126,30 @@ export function hotkeyToString(config: HotkeyConfig): string {
 /** 默认热键配置 */
 export function defaultHotkeyConfig(): HotkeyConfig {
   return {
-    modifiers: ['alt'],
+    modifiers: ['alt_left'],
     key: null,
+  }
+}
+
+function modifierSortKey(modifier: ModifierKey): number {
+  switch (modifier) {
+    case 'fn':
+      return 0
+    case 'control_left':
+      return 10
+    case 'control_right':
+      return 11
+    case 'alt_left':
+      return 20
+    case 'alt_right':
+      return 21
+    case 'shift_left':
+      return 30
+    case 'shift_right':
+      return 31
+    case 'meta_left':
+      return 40
+    case 'meta_right':
+      return 41
   }
 }

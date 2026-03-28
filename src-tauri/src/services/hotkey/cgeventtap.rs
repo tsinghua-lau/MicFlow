@@ -55,6 +55,8 @@ mod consts {
     pub const CG_EVENT_KEY_DOWN: u32 = 10;
     pub const CG_EVENT_KEY_UP: u32 = 11;
     pub const CG_EVENT_FLAGS_CHANGED: u32 = 12; // 修饰键变化
+    pub const CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFFFFFE;
+    pub const CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFFFFFF;
 
     // 事件字段
     pub const CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
@@ -127,6 +129,15 @@ mod consts {
     pub const KEY_ESCAPE: i64 = 53;
     pub const KEY_BACKSPACE: i64 = 51;
     pub const KEY_DELETE: i64 = 117;
+    pub const KEY_CMD_LEFT: i64 = 55;
+    pub const KEY_CMD_RIGHT: i64 = 54;
+    pub const KEY_SHIFT_LEFT: i64 = 56;
+    pub const KEY_SHIFT_RIGHT: i64 = 60;
+    pub const KEY_OPTION_LEFT: i64 = 58;
+    pub const KEY_OPTION_RIGHT: i64 = 61;
+    pub const KEY_CONTROL_LEFT: i64 = 59;
+    pub const KEY_CONTROL_RIGHT: i64 = 62;
+    pub const KEY_FN: i64 = 63;
 
     // 箭头键
     pub const KEY_UP: i64 = 126;
@@ -190,6 +201,9 @@ static RECORDING_MODIFIERS: RwLock<Option<HashSet<ModifierKey>>> = RwLock::new(N
 
 /// 录制模式下按下的常规键
 static RECORDING_KEY: RwLock<Option<RegularKey>> = RwLock::new(None);
+
+/// 当前按下的修饰键（支持区分左右）
+static PRESSED_MODIFIERS: RwLock<Option<HashSet<ModifierKey>>> = RwLock::new(None);
 
 // ===== 公共 API =====
 
@@ -267,9 +281,18 @@ pub fn stop_recording_mode() {
     }
 }
 
+/// 检查是否处于录制模式
+pub fn is_recording_mode() -> bool {
+    IS_RECORDING_MODE.load(Ordering::SeqCst)
+}
+
 /// 注册热键监听器（使用 CGEventTap）
 pub fn register_hotkeys(app_handle: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     log::info!("[CGEventTap] 注册全局热键监听器...");
+
+    if let Ok(mut guard) = PRESSED_MODIFIERS.write() {
+        *guard = Some(HashSet::new());
+    }
 
     // 存储 AppHandle 指针
     unsafe {
@@ -362,6 +385,11 @@ extern "C" fn event_callback(
 
         // 正常热键处理
         match event_type {
+            consts::CG_EVENT_TAP_DISABLED_BY_TIMEOUT | consts::CG_EVENT_TAP_DISABLED_BY_USER_INPUT => {
+                log::warn!("[CGEventTap] EventTap 被系统临时禁用，尝试重新启用");
+                reenable_event_tap(_proxy);
+                event
+            }
             consts::CG_EVENT_KEY_DOWN => handle_key_down(keycode, user_modifiers, event),
             consts::CG_EVENT_KEY_UP => handle_key_up(keycode, user_modifiers, event),
             consts::CG_EVENT_FLAGS_CHANGED => handle_flags_changed(user_modifiers, event),
@@ -374,38 +402,14 @@ extern "C" fn event_callback(
 unsafe fn handle_recording_event(
     event_type: u32,
     keycode: i64,
-    flags: u64,
+    _flags: u64,
     event: CGEventRef,
 ) -> CGEventRef {
-    // 从 flags 中提取当前按下的修饰键
-    let mut current_modifiers = HashSet::new();
-    if flags & consts::CMD_FLAG != 0 {
-        current_modifiers.insert(ModifierKey::Meta);
-    }
-    if flags & consts::OPT_FLAG != 0 {
-        current_modifiers.insert(ModifierKey::Alt);
-    }
-    if flags & consts::CTRL_FLAG != 0 {
-        current_modifiers.insert(ModifierKey::Control);
-    }
-    if flags & consts::SHIFT_FLAG != 0 {
-        current_modifiers.insert(ModifierKey::Shift);
-    }
-    if flags & consts::FN_FLAG != 0 {
-        current_modifiers.insert(ModifierKey::Fn);
-    }
-
-    // 用于跟踪之前的修饰键状态
-    let previous_modifiers = RECORDING_MODIFIERS
-        .read()
-        .ok()
-        .and_then(|guard| guard.clone())
-        .unwrap_or_default();
-
     match event_type {
         consts::CG_EVENT_KEY_DOWN => {
             // 尝试识别常规键
             if let Some(regular_key) = keycode_to_regular_key(keycode) {
+                let current_modifiers = get_recording_modifiers();
                 // 如果有修饰键，完成录制
                 if !current_modifiers.is_empty() {
                     emit_recording_complete(current_modifiers, Some(regular_key));
@@ -419,10 +423,8 @@ unsafe fn handle_recording_event(
             std::ptr::null_mut()
         }
         consts::CG_EVENT_FLAGS_CHANGED => {
-            // 更新录制状态中的修饰键
-            if let Ok(mut guard) = RECORDING_MODIFIERS.write() {
-                *guard = Some(current_modifiers.clone());
-            }
+            let previous_modifiers = get_recording_modifiers();
+            let current_modifiers = toggle_modifier_in_set(&RECORDING_MODIFIERS, keycode);
 
             // 发送录制更新事件
             emit_recording_update(&current_modifiers);
@@ -552,14 +554,16 @@ unsafe fn handle_key_up(keycode: i64, flags: u64, event: CGEventRef) -> CGEventR
 }
 
 /// 处理修饰键变化（用于仅修饰键的热键）
-unsafe fn handle_flags_changed(flags: u64, event: CGEventRef) -> CGEventRef {
+unsafe fn handle_flags_changed(_flags: u64, event: CGEventRef) -> CGEventRef {
+    let keycode = CGEventGetIntegerValueField(event, consts::CG_KEYBOARD_EVENT_KEYCODE);
+    let pressed_modifiers = toggle_modifier_in_set(&PRESSED_MODIFIERS, keycode);
     let current_mode = get_current_mode();
 
     match current_mode {
         HotkeyMode::None => {
             // 检查是否匹配仅修饰键的热键
             let ptt_config = get_hotkey_config();
-            if ptt_config.key.is_none() && check_modifiers_match(&ptt_config, flags) {
+            if ptt_config.key.is_none() && pressed_modifiers_match(&ptt_config, &pressed_modifiers) {
                 let now = now_ms();
                 let last = LAST_KEY_TIME.load(Ordering::SeqCst);
 
@@ -577,7 +581,7 @@ unsafe fn handle_flags_changed(flags: u64, event: CGEventRef) -> CGEventRef {
 
             // 检查免提热键
             if let Some(hf_config) = get_hands_free_config() {
-                if hf_config.key.is_none() && check_modifiers_match(&hf_config, flags) {
+                if hf_config.key.is_none() && pressed_modifiers_match(&hf_config, &pressed_modifiers) {
                     let now = now_ms();
                     let last = LAST_KEY_TIME.load(Ordering::SeqCst);
 
@@ -597,7 +601,7 @@ unsafe fn handle_flags_changed(flags: u64, event: CGEventRef) -> CGEventRef {
         HotkeyMode::Ptt => {
             // PTT 模式下，检查修饰键是否松开
             let config = get_hotkey_config();
-            if config.key.is_none() && !check_modifiers_match(&config, flags) {
+            if config.key.is_none() && !pressed_modifiers_match(&config, &pressed_modifiers) {
                 let now = now_ms();
                 let duration = now - HOTKEY_ACTIVE_TIMESTAMP.load(Ordering::SeqCst);
 
@@ -655,26 +659,20 @@ fn check_hotkey_match(config: &HotkeyConfig, keycode: i64, flags: u64) -> bool {
 
 /// 检查修饰键是否匹配
 fn check_modifiers_match(config: &HotkeyConfig, flags: u64) -> bool {
-    let config_set: HashSet<ModifierKey> = config.modifiers.iter().cloned().collect();
+    let _ = flags;
+    let current_set = PRESSED_MODIFIERS
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .unwrap_or_default();
 
-    let mut current_set = HashSet::new();
-    if flags & consts::CMD_FLAG != 0 {
-        current_set.insert(ModifierKey::Meta);
-    }
-    if flags & consts::OPT_FLAG != 0 {
-        current_set.insert(ModifierKey::Alt);
-    }
-    if flags & consts::CTRL_FLAG != 0 {
-        current_set.insert(ModifierKey::Control);
-    }
-    if flags & consts::SHIFT_FLAG != 0 {
-        current_set.insert(ModifierKey::Shift);
-    }
-    if flags & consts::FN_FLAG != 0 {
-        current_set.insert(ModifierKey::Fn);
-    }
+    pressed_modifiers_match(config, &current_set)
+}
 
-    config_set == current_set
+unsafe fn reenable_event_tap(proxy: CGEventTapProxy) {
+    if !proxy.is_null() {
+        CGEventTapEnable(proxy as CFMachPortRef, true);
+    }
 }
 
 /// 发送事件到前端
@@ -696,6 +694,59 @@ fn emit_recording_update(modifiers: &HashSet<ModifierKey>) {
         key: None,
     };
     emit_event("hotkey:recording_update", config);
+}
+
+fn pressed_modifiers_match(config: &HotkeyConfig, current_set: &HashSet<ModifierKey>) -> bool {
+    let config_set: HashSet<ModifierKey> = config.modifiers.iter().cloned().collect();
+    config_set == *current_set
+}
+
+fn toggle_modifier_in_set(
+    state: &RwLock<Option<HashSet<ModifierKey>>>,
+    keycode: i64,
+) -> HashSet<ModifierKey> {
+    let Some(modifier) = modifier_from_keycode(keycode) else {
+        return state
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_default();
+    };
+
+    if let Ok(mut guard) = state.write() {
+        let set = guard.get_or_insert_with(HashSet::new);
+        if set.contains(&modifier) {
+            set.remove(&modifier);
+        } else {
+            set.insert(modifier);
+        }
+        return set.clone();
+    }
+
+    HashSet::new()
+}
+
+fn get_recording_modifiers() -> HashSet<ModifierKey> {
+    RECORDING_MODIFIERS
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+fn modifier_from_keycode(keycode: i64) -> Option<ModifierKey> {
+    match keycode {
+        consts::KEY_CMD_LEFT => Some(ModifierKey::MetaLeft),
+        consts::KEY_CMD_RIGHT => Some(ModifierKey::MetaRight),
+        consts::KEY_OPTION_LEFT => Some(ModifierKey::AltLeft),
+        consts::KEY_OPTION_RIGHT => Some(ModifierKey::AltRight),
+        consts::KEY_CONTROL_LEFT => Some(ModifierKey::ControlLeft),
+        consts::KEY_CONTROL_RIGHT => Some(ModifierKey::ControlRight),
+        consts::KEY_SHIFT_LEFT => Some(ModifierKey::ShiftLeft),
+        consts::KEY_SHIFT_RIGHT => Some(ModifierKey::ShiftRight),
+        consts::KEY_FN => Some(ModifierKey::Fn),
+        _ => None,
+    }
 }
 
 /// 发送录制完成事件

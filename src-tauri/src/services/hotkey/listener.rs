@@ -498,6 +498,7 @@ fn check_hotkey_match(config: HotkeyConfig) -> bool {
 fn add_pressed_modifier(modifier: ModifierKey) {
     if let Ok(mut guard) = PRESSED_MODIFIERS.write() {
         if let Some(ref mut set) = *guard {
+            remove_same_side_family(set, modifier);
             set.insert(modifier);
         }
     }
@@ -525,4 +526,26 @@ fn get_pressed_key() -> Option<RegularKey> {
         .read()
         .ok()
         .and_then(|guard| guard.clone())
+}
+
+fn remove_same_side_family(set: &mut HashSet<ModifierKey>, modifier: ModifierKey) {
+    match modifier {
+        ModifierKey::MetaLeft | ModifierKey::MetaRight => {
+            set.remove(&ModifierKey::MetaLeft);
+            set.remove(&ModifierKey::MetaRight);
+        }
+        ModifierKey::AltLeft | ModifierKey::AltRight => {
+            set.remove(&ModifierKey::AltLeft);
+            set.remove(&ModifierKey::AltRight);
+        }
+        ModifierKey::ControlLeft | ModifierKey::ControlRight => {
+            set.remove(&ModifierKey::ControlLeft);
+            set.remove(&ModifierKey::ControlRight);
+        }
+        ModifierKey::ShiftLeft | ModifierKey::ShiftRight => {
+            set.remove(&ModifierKey::ShiftLeft);
+            set.remove(&ModifierKey::ShiftRight);
+        }
+        ModifierKey::Fn => {}
+    }
 }

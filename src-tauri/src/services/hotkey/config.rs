@@ -8,13 +8,25 @@ use std::hash::Hash;
 
 /// 修饰键类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum ModifierKey {
-    Meta,    // Cmd (macOS)
-    Alt,     // Option (macOS)
-    Control, // Control
-    Shift,   // Shift
-    Fn,      // Fn (macOS)
+    #[serde(rename = "meta_left", alias = "meta")]
+    MetaLeft,
+    #[serde(rename = "meta_right")]
+    MetaRight,
+    #[serde(rename = "alt_left", alias = "alt")]
+    AltLeft,
+    #[serde(rename = "alt_right")]
+    AltRight,
+    #[serde(rename = "control_left", alias = "control")]
+    ControlLeft,
+    #[serde(rename = "control_right")]
+    ControlRight,
+    #[serde(rename = "shift_left", alias = "shift")]
+    ShiftLeft,
+    #[serde(rename = "shift_right")]
+    ShiftRight,
+    #[serde(rename = "fn")]
+    Fn,
 }
 
 /// 常规键类型
@@ -112,7 +124,7 @@ impl Default for HotkeyConfig {
     fn default() -> Self {
         // 默认: Option 键（单修饰键模式）
         Self {
-            modifiers: vec![ModifierKey::Alt],
+            modifiers: vec![ModifierKey::AltLeft],
             key: None,
         }
     }
@@ -137,24 +149,10 @@ impl HotkeyConfig {
 
     /// 获取显示字符串（用于 UI 显示）
     pub fn display_string(&self) -> String {
-        let mut parts: Vec<&str> = Vec::new();
+        let mut modifiers = self.modifiers.clone();
+        modifiers.sort_by_key(|m| m.sort_key());
 
-        // 按照 macOS 习惯的顺序: Fn, Control, Option, Shift, Command
-        if self.modifiers.contains(&ModifierKey::Fn) {
-            parts.push("fn");
-        }
-        if self.modifiers.contains(&ModifierKey::Control) {
-            parts.push("⌃");
-        }
-        if self.modifiers.contains(&ModifierKey::Alt) {
-            parts.push("⌥");
-        }
-        if self.modifiers.contains(&ModifierKey::Shift) {
-            parts.push("⇧");
-        }
-        if self.modifiers.contains(&ModifierKey::Meta) {
-            parts.push("⌘");
-        }
+        let mut parts: Vec<&str> = modifiers.iter().map(|m| m.display_symbol()).collect();
 
         if let Some(key) = &self.key {
             parts.push(key.display_symbol());
@@ -169,10 +167,14 @@ impl ModifierKey {
     /// 从 rdev::Key 转换
     pub fn from_rdev_key(key: Key) -> Option<Self> {
         match key {
-            Key::MetaLeft | Key::MetaRight => Some(ModifierKey::Meta),
-            Key::Alt | Key::AltGr => Some(ModifierKey::Alt),
-            Key::ControlLeft | Key::ControlRight => Some(ModifierKey::Control),
-            Key::ShiftLeft | Key::ShiftRight => Some(ModifierKey::Shift),
+            Key::MetaLeft => Some(ModifierKey::MetaLeft),
+            Key::MetaRight => Some(ModifierKey::MetaRight),
+            Key::Alt => Some(ModifierKey::AltLeft),
+            Key::AltGr => Some(ModifierKey::AltRight),
+            Key::ControlLeft => Some(ModifierKey::ControlLeft),
+            Key::ControlRight => Some(ModifierKey::ControlRight),
+            Key::ShiftLeft => Some(ModifierKey::ShiftLeft),
+            Key::ShiftRight => Some(ModifierKey::ShiftRight),
             Key::Function => Some(ModifierKey::Fn),
             _ => None,
         }
@@ -181,10 +183,14 @@ impl ModifierKey {
     /// 检查 rdev::Key 是否匹配此修饰键
     pub fn matches_rdev_key(&self, key: Key) -> bool {
         match self {
-            ModifierKey::Meta => matches!(key, Key::MetaLeft | Key::MetaRight),
-            ModifierKey::Alt => matches!(key, Key::Alt | Key::AltGr),
-            ModifierKey::Control => matches!(key, Key::ControlLeft | Key::ControlRight),
-            ModifierKey::Shift => matches!(key, Key::ShiftLeft | Key::ShiftRight),
+            ModifierKey::MetaLeft => matches!(key, Key::MetaLeft),
+            ModifierKey::MetaRight => matches!(key, Key::MetaRight),
+            ModifierKey::AltLeft => matches!(key, Key::Alt),
+            ModifierKey::AltRight => matches!(key, Key::AltGr),
+            ModifierKey::ControlLeft => matches!(key, Key::ControlLeft),
+            ModifierKey::ControlRight => matches!(key, Key::ControlRight),
+            ModifierKey::ShiftLeft => matches!(key, Key::ShiftLeft),
+            ModifierKey::ShiftRight => matches!(key, Key::ShiftRight),
             ModifierKey::Fn => matches!(key, Key::Function),
         }
     }
@@ -192,11 +198,29 @@ impl ModifierKey {
     /// 显示符号
     pub fn display_symbol(&self) -> &'static str {
         match self {
-            ModifierKey::Meta => "⌘",
-            ModifierKey::Alt => "⌥",
-            ModifierKey::Control => "⌃",
-            ModifierKey::Shift => "⇧",
+            ModifierKey::MetaLeft => "⌘L",
+            ModifierKey::MetaRight => "⌘R",
+            ModifierKey::AltLeft => "⌥L",
+            ModifierKey::AltRight => "⌥R",
+            ModifierKey::ControlLeft => "⌃L",
+            ModifierKey::ControlRight => "⌃R",
+            ModifierKey::ShiftLeft => "⇧L",
+            ModifierKey::ShiftRight => "⇧R",
             ModifierKey::Fn => "fn",
+        }
+    }
+
+    pub fn sort_key(&self) -> u8 {
+        match self {
+            ModifierKey::Fn => 0,
+            ModifierKey::ControlLeft => 10,
+            ModifierKey::ControlRight => 11,
+            ModifierKey::AltLeft => 20,
+            ModifierKey::AltRight => 21,
+            ModifierKey::ShiftLeft => 30,
+            ModifierKey::ShiftRight => 31,
+            ModifierKey::MetaLeft => 40,
+            ModifierKey::MetaRight => 41,
         }
     }
 }
@@ -455,7 +479,7 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = HotkeyConfig::default();
-        assert_eq!(config.modifiers, vec![ModifierKey::Alt]);
+        assert_eq!(config.modifiers, vec![ModifierKey::AltLeft]);
         assert_eq!(config.key, None);
         assert!(config.is_valid());
     }
@@ -463,20 +487,20 @@ mod tests {
     #[test]
     fn test_display_string() {
         let config = HotkeyConfig {
-            modifiers: vec![ModifierKey::Meta, ModifierKey::Shift],
+            modifiers: vec![ModifierKey::MetaRight, ModifierKey::ShiftLeft],
             key: Some(RegularKey::Space),
         };
-        // Should be ⌃⌥⇧⌘ order, so ⇧⌘␣
-        assert_eq!(config.display_string(), "⇧⌘␣");
+        assert_eq!(config.display_string(), "⇧L⌘R␣");
     }
 
     #[test]
     fn test_modifier_from_rdev() {
         assert_eq!(
             ModifierKey::from_rdev_key(Key::MetaLeft),
-            Some(ModifierKey::Meta)
+            Some(ModifierKey::MetaLeft)
         );
-        assert_eq!(ModifierKey::from_rdev_key(Key::Alt), Some(ModifierKey::Alt));
+        assert_eq!(ModifierKey::from_rdev_key(Key::Alt), Some(ModifierKey::AltLeft));
+        assert_eq!(ModifierKey::from_rdev_key(Key::AltGr), Some(ModifierKey::AltRight));
         assert_eq!(ModifierKey::from_rdev_key(Key::Space), None);
     }
 
